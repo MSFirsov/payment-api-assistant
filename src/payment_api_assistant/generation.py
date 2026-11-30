@@ -2,7 +2,7 @@ from langchain_openai import ChatOpenAI
 
 from payment_api_assistant.chunking import Chunk
 from payment_api_assistant.config import Settings
-from payment_api_assistant.schemas import Answer
+from payment_api_assistant.schemas import Answer, AnswerWithSources, Source
 
 
 def create_chat_model(settings: Settings) -> ChatOpenAI:
@@ -43,9 +43,10 @@ def build_prompt(question: str, chunks: list[Chunk]) -> str:
 
     context = "\n\n".join(f"[{chunk.id}]\n{chunk.text}" for chunk in chunks)
     return (
-        "Ответь кратко на русском языке, используя фрагменты документации.\n"
-        "Если во фрагментах есть ответ, установи has_answer=true.\n"
-        "В source_ids укажи ID фрагментов, на которые опирается ответ.\n\n"
+        "Ответь кратко на русском языке, используя только факты из фрагментов документации.\n"
+        "Если во фрагментах есть ответ, установи has_answer=true и укажи ID подтверждающих фрагментов в source_ids.\n"
+        "Если во фрагментах нет ответа, установи has_answer=false, source_ids=[] "
+        "и напиши, что в документации нет ответа.\n\n"
         f"Вопрос: {question}\n\n"
         f"Фрагменты:\n{context}"
     )
@@ -66,3 +67,56 @@ def generate_answer(question: str, chunks: list[Chunk], *, model: ChatOpenAI) ->
     structured_model = model.with_structured_output(Answer, method="json_schema")
     result = structured_model.invoke(prompt)
     return Answer.model_validate(result)
+
+
+def resolve_sources(source_ids: list[str], chunks: list[Chunk]) -> list[Source]:
+    """Собирает источники из найденных фрагментов по их ID.
+
+    Args:
+        source_ids: Идентификаторы из ответа модели.
+        chunks: Фрагменты документации, переданные модели.
+
+    Returns:
+        Источники без повторов в порядке первого упоминания ID.
+    """
+
+    chunks_by_id = {chunk.id: chunk for chunk in chunks}
+    sources: list[Source] = []
+    for source_id in dict.fromkeys(source_ids):
+        chunk = chunks_by_id.get(source_id)
+        if chunk is None:
+            continue
+        sources.append(
+            Source(id=chunk.id, document=chunk.document, section_path=chunk.section_path)
+        )
+    return sources
+
+
+def generate_answer_with_sources(
+    question: str,
+    chunks: list[Chunk],
+    *,
+    model: ChatOpenAI,
+) -> AnswerWithSources:
+    """Возвращает ответ с подтверждёнными источниками или отказ.
+
+    Args:
+        question: Вопрос пользователя.
+        chunks: Фрагменты документации, найденные поиском.
+        model: Клиент чат-модели.
+
+    Returns:
+        Ответ с источниками или обычный ответ с признаком отказа.
+    """
+
+    if chunks:
+        draft = generate_answer(question, chunks, model=model)
+        sources = resolve_sources(draft.source_ids, chunks) if draft.has_answer else []
+        if sources:
+            return AnswerWithSources(answer=draft.answer, has_answer=True, sources=sources)
+
+    return AnswerWithSources(
+        answer="В документации нет ответа на этот вопрос.",
+        has_answer=False,
+        sources=[],
+    )

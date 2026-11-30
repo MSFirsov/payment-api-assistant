@@ -13,3 +13,31 @@ class Answer(BaseModel):
     answer: str
     has_answer: bool
     source_ids: list[str]
+
+
+class Source(BaseModel):
+    """Указывает, где находится фрагмент документации.
+
+    Attributes:
+        id: Идентификатор фрагмента.
+        document: Имя файла с фрагментом.
+        section_path: Путь от верхнего заголовка до раздела.
+    """
+
+    id: str
+    document: str
+    section_path: tuple[str, ...]
+
+
+class AnswerWithSources(BaseModel):
+    """Хранит ответ приложения вместе с подтверждёнными источниками.
+
+    Attributes:
+        answer: Текст ответа или отказа.
+        has_answer: Найден ли ответ с подтверждённым источником.
+        sources: Источники ответа. При отказе список пуст.
+    """
+
+    answer: str
+    has_answer: bool
+    sources: list[Source]

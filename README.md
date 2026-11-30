@@ -4,6 +4,8 @@
 
 Проект нарезает `docs/payments.md` по заголовкам и делит длинные разделы по абзацам. Каждый фрагмент хранит текст, имя файла, путь раздела и ID. LM Studio вычисляет эмбеддинги фрагментов, а `InMemoryVectorStore` хранит векторы вместе с текстами и метаданными источников. Поиск по вопросу выводит подходящие фрагменты, их разделы и имена файлов.
 
+По найденным фрагментам чат-модель формулирует ответ. Приложение собирает список источников с именами файлов и путями разделов. При отказе поле `has_answer` равно `false`, а список источников пуст.
+
 ## Запуск
 
 Из корня проекта с Python 3.14 и `uv` выполни:
@@ -24,7 +26,7 @@ uv run payment-api-assistant search "Какая комиссия за платё
 
 Команда выведет один фрагмент из раздела «Платежи → Комиссии» файла `payments.md`.
 
-## Структурированный ответ
+## Ответ с источниками
 
 Для генерации ответа загрузи в LM Studio чат-модель и сверь её идентификатор с `CHAT_MODEL`. Пример использует настройки из `.env.example`.
 
@@ -35,20 +37,23 @@ from pathlib import Path
 from payment_api_assistant.chunking import chunk_markdown
 from payment_api_assistant.config import load_settings
 from payment_api_assistant.embeddings import build_vector_store, create_embeddings
-from payment_api_assistant.generation import create_chat_model, generate_answer
+from payment_api_assistant.generation import create_chat_model, generate_answer_with_sources
 from payment_api_assistant.retrieval import retrieve
 
-question = "Какая комиссия за платёж картой?"
 settings = load_settings()
 chunks = chunk_markdown(Path("docs/payments.md"))
 store = build_vector_store(chunks, create_embeddings(settings))
-found = retrieve(question, k=1, store=store)
-answer = generate_answer(question, found, model=create_chat_model(settings))
-print(answer.model_dump_json(indent=2))
+model = create_chat_model(settings)
+
+for question in ("Какая комиссия за платёж картой?", "Поддерживаете ли вы криптовалюту?"):
+    found = retrieve(question, k=1, store=store)
+    result = generate_answer_with_sources(question, found, model=model)
+    print(question)
+    print(result.model_dump_json(indent=2))
 PY
 ```
 
-Для вопроса о комиссии в `answer` будет ставка 2,4%, в `has_answer` — `true`, а в `source_ids` — список `["payments.md#1"]`.
+На вопрос о комиссии пример вернёт ставку 2,4% и источник `payments.md#1` из раздела «Платежи → Комиссии». На вопрос о криптовалюте вернётся отказ с `has_answer: false` и `sources: []`.
 
 ## Сборка индекса
 
