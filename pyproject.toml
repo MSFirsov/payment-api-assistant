@@ -12,6 +12,7 @@ dependencies = [
     "langchain-openai>=1.8.5",
     "langchain-text-splitters>=1.2.0",
     "numpy>=2.5.5",
+    "pydantic>=2.14.4",
     "python-dotenv>=1.2.4",
 ]
 

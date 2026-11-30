@@ -522,6 +522,7 @@ dependencies = [
     { name = "langchain-openai" },
     { name = "langchain-text-splitters" },
     { name = "numpy" },
+    { name = "pydantic" },
     { name = "python-dotenv" },
 ]
 
@@ -536,6 +537,7 @@ requires-dist = [
     { name = "langchain-openai", specifier = ">=1.8.5" },
     { name = "langchain-text-splitters", specifier = ">=1.2.0" },
     { name = "numpy", specifier = ">=2.5.5" },
+    { name = "pydantic", specifier = ">=2.14.4" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
 ]
 

@@ -12,11 +12,13 @@ class Settings:
         base_url: Базовый URL OpenAI-совместимого API.
         api_key: Ключ для запросов к API.
         embedding_model: Идентификатор модели эмбеддингов.
+        chat_model: Идентификатор модели чата.
     """
 
     base_url: str
     api_key: str = field(repr=False)
     embedding_model: str
+    chat_model: str | None = None
 
 
 def load_settings() -> Settings:
@@ -39,4 +41,5 @@ def load_settings() -> Settings:
         base_url=values["LLM_BASE_URL"],
         api_key=values["LLM_API_KEY"],
         embedding_model=values["EMBEDDING_MODEL"],
+        chat_model=getenv("CHAT_MODEL", "").strip() or None,
     )
