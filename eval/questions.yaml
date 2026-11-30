@@ -1,0 +1,51 @@
+- question: "Какая комиссия за платёж картой?"
+  expected_source:
+    document: payments.md
+    section_path: ["Платежи", "Комиссии"]
+  keywords: ["2,4%"]
+  expect_refusal: false
+
+- question: "Какой максимум за один платёж?"
+  expected_source:
+    document: payments.md
+    section_path: ["Платежи", "Лимиты"]
+  keywords: ["500 000"]
+  expect_refusal: false
+
+- question: "Возвращается ли комиссия при возврате платежа?"
+  expected_source:
+    document: refunds.md
+    section_path: ["Возвраты", "Комиссия при возврате"]
+  keywords: ["не возвращается", "ошибк"]
+  expect_refusal: false
+
+- question: "Сколько дней есть на возврат?"
+  expected_source:
+    document: refunds.md
+    section_path: ["Возвраты", "Сроки"]
+  keywords: ["180"]
+  expect_refusal: false
+
+- question: "Сколько запросов в минуту разрешено в API?"
+  expected_source:
+    document: api.md
+    section_path: ["API", "Лимиты запросов"]
+  keywords: ["60"]
+  expect_refusal: false
+
+- question: "Как проверить подпись вебхука?"
+  expected_source:
+    document: api.md
+    section_path: ["Вебхуки", "Подпись"]
+  keywords: ["HMAC-SHA256"]
+  expect_refusal: false
+
+- question: "Поддерживаете ли вы криптовалюту?"
+  expected_source: null
+  keywords: []
+  expect_refusal: true
+
+- question: "Какая зарплата у разработчика платёжного сервиса?"
+  expected_source: null
+  keywords: []
+  expect_refusal: true
