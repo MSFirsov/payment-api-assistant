@@ -30,6 +30,8 @@ uv run payment-api-assistant search "Какая комиссия за платё
 
 Для генерации ответа загрузи в LM Studio чат-модель и сверь её идентификатор с `CHAT_MODEL`. Пример использует настройки из `.env.example`.
 
+LangGraph выполняет два шага подряд. Узел `retrieve` добавляет к вопросу найденные фрагменты, а узел `generate` добавляет ответ с источниками или отказ. `graph.invoke()` возвращает словарь с полями `question`, `chunks` и `answer`.
+
 ```bash
 uv run --env-file .env.example python - <<'PY'
 from pathlib import Path
@@ -37,19 +39,19 @@ from pathlib import Path
 from payment_api_assistant.chunking import chunk_markdown
 from payment_api_assistant.config import load_settings
 from payment_api_assistant.embeddings import build_vector_store, create_embeddings
-from payment_api_assistant.generation import create_chat_model, generate_answer_with_sources
-from payment_api_assistant.retrieval import retrieve
+from payment_api_assistant.generation import create_chat_model
+from payment_api_assistant.graph import build_graph
 
 settings = load_settings()
 chunks = chunk_markdown(Path("docs/payments.md"))
 store = build_vector_store(chunks, create_embeddings(settings))
 model = create_chat_model(settings)
+graph = build_graph(store=store, model=model, k=1)
 
 for question in ("Какая комиссия за платёж картой?", "Поддерживаете ли вы криптовалюту?"):
-    found = retrieve(question, k=1, store=store)
-    result = generate_answer_with_sources(question, found, model=model)
+    state = graph.invoke({"question": question})
     print(question)
-    print(result.model_dump_json(indent=2))
+    print(state["answer"].model_dump_json(indent=2))
 PY
 ```
 

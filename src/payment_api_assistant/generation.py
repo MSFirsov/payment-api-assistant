@@ -115,6 +115,16 @@ def generate_answer_with_sources(
         if sources:
             return AnswerWithSources(answer=draft.answer, has_answer=True, sources=sources)
 
+    return make_refusal()
+
+
+def make_refusal() -> AnswerWithSources:
+    """Создаёт стандартный отказ с пустым списком источников.
+
+    Returns:
+        Ответ приложения с has_answer=False.
+    """
+
     return AnswerWithSources(
         answer="В документации нет ответа на этот вопрос.",
         has_answer=False,
