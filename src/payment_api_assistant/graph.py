@@ -1,5 +1,5 @@
 from functools import partial
-from typing import TypedDict, NotRequired
+from typing import Literal, TypedDict, NotRequired
 
 from langchain_core.vectorstores import VectorStore
 from langchain_openai import ChatOpenAI
@@ -78,6 +78,21 @@ def refuse_node(_state: RequestState) -> dict[str, AnswerWithSources]:
     return {"answer": make_refusal()}
 
 
+def route_after_retrieve(state: RequestState) -> Literal["generate", "refuse"]:
+    """Выбирает следующий узел по результату поиска.
+
+    Args:
+        state: Состояние после поискового узла.
+
+    Returns:
+        Имя узла генерации или отказа.
+    """
+
+    if state["chunks"]:
+        return "generate"
+    return "refuse"
+
+
 def build_graph(
     *,
     store: VectorStore,
@@ -98,7 +113,10 @@ def build_graph(
     builder = StateGraph(RequestState)
     builder.add_node("retrieve", partial(retrieve_node, store=store, k=k))
     builder.add_node("generate", partial(generate_node, model=model))
+    builder.add_node("refuse", refuse_node)
+
     builder.add_edge(START, "retrieve")
-    builder.add_edge("retrieve", "generate")
+    builder.add_conditional_edges("retrieve", route_after_retrieve)
     builder.add_edge("generate", END)
+    builder.add_edge("refuse", END)
     return builder.compile()
