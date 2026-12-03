@@ -41,3 +41,13 @@ class AnswerWithSources(BaseModel):
     answer: str
     has_answer: bool
     sources: list[Source]
+
+
+class AskRequest(BaseModel):
+    """Хранит вопрос из тела HTTP-запроса.
+
+    Attributes:
+        question: Вопрос пользователя к документации.
+    """
+
+    question: str

@@ -1,4 +1,3 @@
-import pytest
 from unittest.mock import Mock, patch
 
 from payment_api_assistant.chunking import Chunk
