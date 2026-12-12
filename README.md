@@ -61,6 +61,52 @@ uv run payment-api-assistant search "Какая комиссия за платё
 
 Команда выведет один фрагмент из раздела «Платежи → Комиссии» файла `payments.md`.
 
+## Хранение фрагментов в PostgreSQL
+
+Модуль `database.py` сохраняет в PostgreSQL текст фрагмента, сведения об источнике, эмбеддинг и хэш исходного файла. Расширение pgvector ищет ближайшие фрагменты по косинусному расстоянию. HTTP API и команда `search` пока используют индекс в памяти.
+
+Запусти Docker и выполни команду из корня проекта.
+
+```bash
+docker compose up -d --wait db
+```
+
+Если `.env` уже был создан, проверь, что в нём есть `DATABASE_URL` из `.env.example`. Запусти LM Studio с моделью из `EMBEDDING_MODEL` и выполни пример.
+
+```bash
+uv run --locked python - <<'PY'
+from hashlib import sha256
+from os import environ
+from pathlib import Path
+
+from psycopg import connect
+
+from payment_api_assistant.chunking import chunk_markdown
+from payment_api_assistant.config import load_settings
+from payment_api_assistant.database import create_chunks_table, save_chunk, search_chunks
+from payment_api_assistant.embeddings import create_embeddings
+
+path = Path("docs/payments.md")
+chunks = chunk_markdown(path)
+file_hash = sha256(path.read_bytes()).hexdigest()
+embeddings = create_embeddings(load_settings())
+vectors = embeddings.embed_documents([chunk.text for chunk in chunks])
+question_vector = embeddings.embed_query("Какая комиссия за платёж картой?")
+
+with connect(environ["DATABASE_URL"]) as connection:
+    create_chunks_table(connection, dimensions=len(question_vector))
+    for chunk, vector in zip(chunks, vectors, strict=True):
+        save_chunk(connection, chunk, vector, file_hash)
+
+with connect(environ["DATABASE_URL"]) as connection:
+    for chunk in search_chunks(connection, question_vector, k=1):
+        print(chunk.id, "|", " → ".join(chunk.section_path))
+        print(chunk.text.splitlines()[0])
+PY
+```
+
+В результате получишь `payments.md#1` из раздела «Платежи → Комиссии» со ставкой 2,4%. Повторный запуск пропускает строки с тем же ID. Данные хранятся в томе `payments_data` и сохраняются после перезапуска контейнера.
+
 ## Ответ с источниками
 
 Для генерации ответа загрузи в LM Studio чат-модель, указанную в `CHAT_MODEL` в файле `.env`.
