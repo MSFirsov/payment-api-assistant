@@ -92,3 +92,29 @@ def search_chunks(
         Chunk(id=chunk_id, text=text, document=document, section_path=tuple(section_path))
         for chunk_id, text, document, section_path in rows
     ]
+
+
+def read_document_hashes(connection: Connection) -> dict[str, str]:
+    """Читает хэши документов, фрагменты которых сохранены в базе.
+
+    Args:
+        connection: Открытое подключение к PostgreSQL.
+
+    Returns:
+        Словарь, где ключ — имя файла, а значение — хэш его сохранённой версии.
+    """
+    table = connection.execute("SELECT to_regclass('chunks') IS NOT NULL").fetchone()
+    if table is None or not table[0]:
+        return {}
+    rows = connection.execute("SELECT DISTINCT document, file_hash FROM chunks").fetchall()
+    return dict(rows)
+
+
+def delete_document_chunks(connection: Connection, document: str) -> None:
+    """Удаляет все фрагменты указанного документа.
+
+    Args:
+        connection: Открытое подключение к PostgreSQL.
+        document: Имя исходного Markdown-файла.
+    """
+    connection.execute("DELETE FROM chunks WHERE document = %s", (document,))
