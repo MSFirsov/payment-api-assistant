@@ -68,3 +68,17 @@
   expected_source: null
   keywords: []
   expect_refusal: true
+
+- question: "Сколько берут за оплату картой?"
+  expected_source:
+    document: payments.md
+    section_path: ["Платежи", "Комиссии"]
+  keywords: ["2,4%"]
+  expect_refusal: false
+
+- question: "Сколько у меня ещё есть времени, чтобы всё откатить?"
+  expected_source:
+    document: refunds.md
+    section_path: ["Возвраты", "Сроки"]
+  keywords: ["180"]
+  expect_refusal: false

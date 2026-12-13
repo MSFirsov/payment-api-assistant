@@ -67,6 +67,7 @@ def search_chunks(
     query_embedding: list[float],
     *,
     k: int = 3,
+    max_distance: float | None = None,
 ) -> list[Chunk]:
     """Возвращает ближайшие к вектору вопроса фрагменты.
 
@@ -74,23 +75,26 @@ def search_chunks(
         connection: Открытое подключение к PostgreSQL.
         query_embedding: Вектор вопроса.
         k: Максимальное число фрагментов.
+        max_distance: Допустимое расстояние до ближайшего фрагмента.
 
     Returns:
-        Фрагменты в порядке увеличения расстояния.
+        Фрагменты по расстоянию или пустой список, если ближайший слишком далёк.
     """
 
     rows = connection.execute(
         """
-        SELECT id, text, document, section_path
+        SELECT id, text, document, section_path, embedding <=> %s::vector AS distance
         FROM chunks
-        ORDER BY embedding <=> %s::vector, id
+        ORDER BY distance, id
         LIMIT %s
         """,
         (dumps(query_embedding), k),
     ).fetchall()
+    if max_distance is not None and rows and not rows[0][4] <= max_distance:
+        return []
     return [
         Chunk(id=chunk_id, text=text, document=document, section_path=tuple(section_path))
-        for chunk_id, text, document, section_path in rows
+        for chunk_id, text, document, section_path, _distance in rows
     ]
 
 

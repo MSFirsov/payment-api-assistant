@@ -53,3 +53,9 @@ class AskRequest(BaseModel):
     """
 
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class RewrittenQuery(BaseModel):
+    """Хранит уточнённую формулировку для повторного поиска."""
+
+    query: str

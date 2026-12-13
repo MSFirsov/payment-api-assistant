@@ -11,9 +11,17 @@ from langgraph.graph.state import CompiledStateGraph
 from payment_api_assistant.chunking import Chunk
 from payment_api_assistant.config import load_settings
 from payment_api_assistant.embeddings import create_embeddings
-from payment_api_assistant.generation import create_chat_model, generate_answer_with_sources, make_refusal
+from payment_api_assistant.generation import (
+    create_chat_model,
+    generate_answer_with_sources,
+    make_refusal,
+    rewrite_search_query,
+)
 from payment_api_assistant.retrieval import retrieve, retrieve_from_postgres
 from payment_api_assistant.schemas import AnswerWithSources
+
+
+REWRITE_MAX_DISTANCE = 0.45
 
 
 class RequestState(TypedDict):
@@ -21,11 +29,15 @@ class RequestState(TypedDict):
 
     Attributes:
         question: Вопрос пользователя.
+        search_query: Уточнённая формулировка для поиска.
+        rewrite_attempts: Сколько раз уже переформулировали вопрос.
         chunks: Фрагменты, найденные узлом поиска.
         answer: Ответ с источниками или отказ.
     """
 
     question: str
+    search_query: NotRequired[str]
+    rewrite_attempts: NotRequired[int]
     chunks: NotRequired[list[Chunk]]
     answer: NotRequired[AnswerWithSources]
 
@@ -45,7 +57,15 @@ def retrieve_node(
         Обновление поля chunks.
     """
 
-    return {"chunks": find_chunks(state["question"])}
+    query = state.get("search_query", state["question"])
+    return {"chunks": find_chunks(query)}
+
+
+def rewrite_query_node(state: RequestState, *, model: ChatOpenAI) -> dict[str, str | int]:
+    """Готовит запрос для следующего поиска и увеличивает счётчик попыток."""
+    question = state["question"]
+    query = rewrite_search_query(question, state.get("search_query", question), model=model)
+    return {"search_query": query, "rewrite_attempts": state.get("rewrite_attempts", 0) + 1}
 
 
 def generate_node(
@@ -80,18 +100,25 @@ def refuse_node(_state: RequestState) -> dict[str, AnswerWithSources]:
     return {"answer": make_refusal()}
 
 
-def route_after_retrieve(state: RequestState) -> Literal["generate", "refuse"]:
+def route_after_retrieve(
+    state: RequestState,
+    *,
+    max_rewrite_attempts: int = 0,
+) -> Literal["generate", "rewrite_query", "refuse"]:
     """Выбирает следующий узел по результату поиска.
 
     Args:
         state: Состояние после поискового узла.
+        max_rewrite_attempts: Сколько раз можно уточнить запрос.
 
     Returns:
-        Имя узла генерации или отказа.
+        Имя узла генерации, переформулировки или отказа.
     """
 
     if state["chunks"]:
         return "generate"
+    if state.get("rewrite_attempts", 0) < max_rewrite_attempts:
+        return "rewrite_query"
     return "refuse"
 
 
@@ -119,23 +146,33 @@ def build_graph_with_search(
     *,
     find_chunks: Callable[[str], list[Chunk]],
     model: ChatOpenAI,
+    max_rewrite_attempts: int = 0,
 ) -> CompiledStateGraph:
     """Собирает граф с переданной функцией поиска.
 
     Args:
         find_chunks: Функция, которая по вопросу возвращает найденные фрагменты.
         model: Клиент чат-модели.
+        max_rewrite_attempts: Число повторных поисков, от 0 до 10.
 
     Returns:
         Скомпилированный граф.
     """
+    if not 0 <= max_rewrite_attempts <= 10:
+        raise ValueError("MAX_REWRITE_ATTEMPTS должно быть целым числом от 0 до 10.")
     builder = StateGraph(RequestState)
     builder.add_node("retrieve", partial(retrieve_node, find_chunks=find_chunks))
     builder.add_node("generate", partial(generate_node, model=model))
     builder.add_node("refuse", refuse_node)
+    routes = {"generate": "generate", "refuse": "refuse"}
+    if max_rewrite_attempts:
+        builder.add_node("rewrite_query", partial(rewrite_query_node, model=model))
+        builder.add_edge("rewrite_query", "retrieve")
+        routes["rewrite_query"] = "rewrite_query"
 
     builder.add_edge(START, "retrieve")
-    builder.add_conditional_edges("retrieve", route_after_retrieve)
+    route = partial(route_after_retrieve, max_rewrite_attempts=max_rewrite_attempts)
+    builder.add_conditional_edges("retrieve", route, routes)
     builder.add_edge("generate", END)
     builder.add_edge("refuse", END)
     return builder.compile()
@@ -154,10 +191,21 @@ def build_request_graph() -> CompiledStateGraph:
     database_url = getenv("DATABASE_URL", "").strip()
     if not database_url:
         raise ValueError("Укажи DATABASE_URL в .env.")
+    rewrite_flag = getenv("ENABLE_QUERY_REWRITE", "false").strip().casefold()
+    if rewrite_flag not in {"true", "false", "1", "0"}:
+        raise ValueError("ENABLE_QUERY_REWRITE должно быть true или false.")
+    rewrite_enabled = rewrite_flag in {"true", "1"}
+    max_rewrite_attempts = 0
+    if rewrite_enabled:
+        try:
+            max_rewrite_attempts = int(getenv("MAX_REWRITE_ATTEMPTS", "1"))
+        except ValueError as exc:
+            raise ValueError("MAX_REWRITE_ATTEMPTS должно быть целым числом от 0 до 10.") from exc
     find_chunks = partial(
         retrieve_from_postgres,
         database_url=database_url,
         embeddings=create_embeddings(settings),
+        max_distance=REWRITE_MAX_DISTANCE if rewrite_enabled else None,
     )
     model = create_chat_model(settings)
-    return build_graph_with_search(find_chunks=find_chunks, model=model)
+    return build_graph_with_search(find_chunks=find_chunks, model=model, max_rewrite_attempts=max_rewrite_attempts)

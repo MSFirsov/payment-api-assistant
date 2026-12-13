@@ -1,6 +1,7 @@
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from time import perf_counter
 
 import yaml
 from pydantic import BaseModel, TypeAdapter
@@ -142,9 +143,13 @@ def run_evaluation(questions_path: Path) -> bool:
     labels = {True: "да", False: "нет", None: "—"}
     results: list[CaseChecks] = []
     passed = 0
+    total_seconds = 0.0
 
     for case in cases:
+        started = perf_counter()
         state = graph.invoke({"question": case.question})
+        elapsed = perf_counter() - started
+        total_seconds += elapsed
         found, result = state["chunks"], state["answer"]
         checks = check_case(case, result, found=found)
         results.append(checks)
@@ -154,12 +159,17 @@ def run_evaluation(questions_path: Path) -> bool:
             f"ответ: {labels[checks.answer_ok]} | "
             f"отказ: {labels[checks.refusal_ok]}"
         )
+        attempts = state.get("rewrite_attempts", 0)
+        print(f"  Время: {elapsed:.2f} с | переформулировок: {attempts}")
+        if attempts:
+            print(f"  Последний запрос к поиску: {state['search_query']}")
         if False in (checks.retrieval_ok, checks.answer_ok, checks.refusal_ok):
             print(f"  Найдено: {', '.join(chunk.id for chunk in found) or '—'}")
             print(f"  Получено: {result.model_dump_json()}")
         else:
             passed += 1
 
+    print(f"Среднее время на вопрос: {total_seconds / len(cases):.2f} с")
     for label, scores in (
         ("Поиск (топ-3)", [check.retrieval_ok for check in results]),
         ("Ответы", [check.answer_ok for check in results]),

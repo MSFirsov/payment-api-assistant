@@ -48,6 +48,7 @@ def retrieve_from_postgres(
     database_url: str,
     embeddings: Embeddings,
     k: int = 3,
+    max_distance: float | None = None,
 ) -> list[Chunk]:
     """Ищет фрагменты в PostgreSQL по эмбеддингу вопроса.
 
@@ -56,10 +57,11 @@ def retrieve_from_postgres(
         database_url: Адрес готового индекса в PostgreSQL.
         embeddings: Клиент модели, которой индексировали документы.
         k: Максимальное число фрагментов.
+        max_distance: Порог расстояния до ближайшего фрагмента.
 
     Returns:
         Фрагменты в порядке увеличения расстояния до вопроса.
     """
     query_vector = embeddings.embed_query(question)
     with connect(database_url, connect_timeout=5) as connection:
-        return search_chunks(connection, query_vector, k=k)
+        return search_chunks(connection, query_vector, k=k, max_distance=max_distance)

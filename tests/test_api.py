@@ -108,7 +108,7 @@ def test_ask_uses_ready_postgres_index() -> None:
     model = Mock()
 
     with (
-        patch.dict(environ, {"DATABASE_URL": database_url}),
+        patch.dict(environ, {"DATABASE_URL": database_url, "ENABLE_QUERY_REWRITE": "false"}),
         patch("payment_api_assistant.graph.load_settings"),
         patch("payment_api_assistant.graph.create_embeddings", return_value=embeddings),
         patch("payment_api_assistant.graph.create_chat_model", return_value=model),
@@ -126,7 +126,7 @@ def test_ask_uses_ready_postgres_index() -> None:
     embeddings.embed_documents.assert_not_called()
     embeddings.embed_query.assert_called_once_with(question)
     connect.assert_called_once_with(database_url, connect_timeout=5)
-    search.assert_called_once_with(connect.return_value.__enter__.return_value, query_vector, k=3)
+    search.assert_called_once_with(connect.return_value.__enter__.return_value, query_vector, k=3, max_distance=None)
     generate.assert_called_once_with(question, [chunk], model=model)
 
 

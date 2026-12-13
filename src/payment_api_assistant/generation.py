@@ -2,7 +2,7 @@ from langchain_openai import ChatOpenAI
 
 from payment_api_assistant.chunking import Chunk
 from payment_api_assistant.config import Settings
-from payment_api_assistant.schemas import Answer, AnswerWithSources, Source
+from payment_api_assistant.schemas import Answer, AnswerWithSources, RewrittenQuery, Source
 
 
 def create_chat_model(settings: Settings) -> ChatOpenAI:
@@ -130,3 +130,27 @@ def make_refusal() -> AnswerWithSources:
         has_answer=False,
         sources=[],
     )
+
+
+def rewrite_search_query(question: str, previous_query: str, *, model: ChatOpenAI) -> str:
+    """Уточняет формулировку вопроса для поиска по документации.
+
+    Args:
+        question: Исходный вопрос, на который нужно ответить.
+        previous_query: Формулировка, которую уже использовали для поиска.
+        model: Клиент чат-модели.
+
+    Returns:
+        Короткий поисковый запрос с тем же смыслом.
+    """
+    prompt = (
+        "Переформулируй вопрос для поиска по документации платёжного API. "
+        "Сохрани смысл и используй точные термины: платёж, комиссия, возврат, лимит, вебхук, "
+        "если они подходят. Не отвечай на вопрос и не добавляй новых условий. "
+        "Верни один короткий поисковый запрос.\n\n"
+        f"Исходный вопрос: {question}\n"
+        f"Предыдущий запрос: {previous_query}"
+    )
+    structured_model = model.with_structured_output(RewrittenQuery, method="json_schema")
+    result = RewrittenQuery.model_validate(structured_model.invoke(prompt))
+    return result.query.strip() or previous_query
