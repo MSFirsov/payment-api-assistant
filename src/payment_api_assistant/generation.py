@@ -25,6 +25,8 @@ def create_chat_model(settings: Settings) -> ChatOpenAI:
         base_url=settings.base_url,
         api_key=settings.api_key,
         model=settings.chat_model,
+        timeout=settings.llm_timeout_seconds,
+        max_retries=0,
         temperature=0,
         use_responses_api=False,
     )

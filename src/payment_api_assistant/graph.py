@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from functools import partial
 from os import getenv
+from time import perf_counter
 from typing import Literal, TypedDict, NotRequired
 
 from langchain_core.vectorstores import VectorStore
@@ -33,6 +34,9 @@ class RequestState(TypedDict):
         rewrite_attempts: Сколько раз уже переформулировали вопрос.
         chunks: Фрагменты, найденные узлом поиска.
         answer: Ответ с источниками или отказ.
+        search_ms: Суммарное время всех попыток поиска в миллисекундах.
+        rewrite_ms: Суммарное время переформулировок в миллисекундах.
+        generation_ms: Время генерации итогового ответа в миллисекундах.
     """
 
     question: str
@@ -40,13 +44,16 @@ class RequestState(TypedDict):
     rewrite_attempts: NotRequired[int]
     chunks: NotRequired[list[Chunk]]
     answer: NotRequired[AnswerWithSources]
+    search_ms: NotRequired[float]
+    rewrite_ms: NotRequired[float]
+    generation_ms: NotRequired[float]
 
 
 def retrieve_node(
     state: RequestState,
     *,
     find_chunks: Callable[[str], list[Chunk]],
-) -> dict[str, list[Chunk]]:
+) -> dict[str, list[Chunk] | float]:
     """Находит фрагменты по вопросу из состояния.
 
     Args:
@@ -54,25 +61,34 @@ def retrieve_node(
         find_chunks: Функция поиска по тексту вопроса.
 
     Returns:
-        Обновление поля chunks.
+        Найденные фрагменты и обновлённое время поиска.
     """
 
     query = state.get("search_query", state["question"])
-    return {"chunks": find_chunks(query)}
+    started = perf_counter()
+    chunks = find_chunks(query)
+    elapsed_ms = (perf_counter() - started) * 1000
+    return {"chunks": chunks, "search_ms": state.get("search_ms", 0.0) + elapsed_ms}
 
 
-def rewrite_query_node(state: RequestState, *, model: ChatOpenAI) -> dict[str, str | int]:
+def rewrite_query_node(state: RequestState, *, model: ChatOpenAI) -> dict[str, str | int | float]:
     """Готовит запрос для следующего поиска и увеличивает счётчик попыток."""
     question = state["question"]
+    started = perf_counter()
     query = rewrite_search_query(question, state.get("search_query", question), model=model)
-    return {"search_query": query, "rewrite_attempts": state.get("rewrite_attempts", 0) + 1}
+    elapsed_ms = (perf_counter() - started) * 1000
+    return {
+        "search_query": query,
+        "rewrite_attempts": state.get("rewrite_attempts", 0) + 1,
+        "rewrite_ms": state.get("rewrite_ms", 0.0) + elapsed_ms,
+    }
 
 
 def generate_node(
     state: RequestState,
     *,
     model: ChatOpenAI,
-) -> dict[str, AnswerWithSources]:
+) -> dict[str, AnswerWithSources | float]:
     """Получает ответ по вопросу и найденным фрагментам.
 
     Args:
@@ -80,11 +96,12 @@ def generate_node(
         model: Клиент чат-модели.
 
     Returns:
-        Обновление поля answer.
+        Ответ и время генерации.
     """
 
+    started = perf_counter()
     answer = generate_answer_with_sources(state["question"], state["chunks"], model=model)
-    return {"answer": answer}
+    return {"answer": answer, "generation_ms": (perf_counter() - started) * 1000}
 
 
 def refuse_node(_state: RequestState) -> dict[str, AnswerWithSources]:

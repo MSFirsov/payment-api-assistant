@@ -1,13 +1,17 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from logging import getLogger
 
 from fastapi import FastAPI, HTTPException
-from openai import APIConnectionError
+from openai import APIConnectionError, APITimeoutError
 from psycopg import OperationalError
 from psycopg.errors import UndefinedTable
 
 from payment_api_assistant.graph import build_request_graph
 from payment_api_assistant.schemas import AnswerWithSources, AskRequest
+
+
+logger = getLogger("uvicorn.error")
 
 
 @asynccontextmanager
@@ -63,6 +67,9 @@ def ask(request: AskRequest) -> AnswerWithSources:
 
     try:
         state = graph.invoke({"question": request.question})
+    except APITimeoutError as exc:
+        logger.warning("ask model timeout")
+        raise HTTPException(status_code=503, detail="Модель не ответила вовремя.") from exc
     except APIConnectionError as exc:
         raise HTTPException(status_code=503, detail="LM Studio недоступен.") from exc
     except UndefinedTable as exc:
@@ -70,4 +77,11 @@ def ask(request: AskRequest) -> AnswerWithSources:
     except OperationalError as exc:
         raise HTTPException(status_code=503, detail="PostgreSQL недоступен.") from exc
 
+    timings = [
+        f"{name}={state[name]:.1f}"
+        for name in ("search_ms", "rewrite_ms", "generation_ms")
+        if name in state
+    ]
+    if timings:
+        logger.info("ask timing %s", " ".join(timings))
     return state["answer"]

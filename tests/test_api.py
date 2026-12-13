@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 import pytest
 from fastapi.testclient import TestClient
 from httpx import Request
-from openai import APIConnectionError
+from openai import APIConnectionError, APITimeoutError
 from psycopg import OperationalError
 from psycopg.errors import UndefinedTable
 
@@ -79,6 +79,20 @@ def test_ask_returns_503_if_graph_cannot_connect() -> None:
     assert response.status_code == 503
 
 
+def test_ask_returns_503_when_model_times_out() -> None:
+    graph = Mock()
+    graph.invoke.side_effect = APITimeoutError(request=Request("POST", "http://127.0.0.1:1234/v1/embeddings"))
+    with (
+        patch("payment_api_assistant.api.build_request_graph", return_value=graph),
+        TestClient(app) as client,
+    ):
+        response = client.post("/ask", json={"question": "Какая комиссия?"})
+        assert client.get("/health").status_code == 200
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Модель не ответила вовремя."}
+
+
 def test_ask_returns_200_for_refusal() -> None:
     """Проверяет ответ 200, когда граф вернул отказ без источников."""
 
@@ -96,7 +110,7 @@ def test_ask_returns_200_for_refusal() -> None:
     assert body["sources"] == []
 
 
-def test_ask_uses_ready_postgres_index() -> None:
+def test_ask_uses_ready_postgres_index(caplog: pytest.LogCaptureFixture) -> None:
     database_url = "postgresql://localhost/test"
     question = "Какая комиссия за платёж картой?"
     query_vector = [0.1, 0.2]
@@ -106,6 +120,7 @@ def test_ask_uses_ready_postgres_index() -> None:
     embeddings = Mock()
     embeddings.embed_query.return_value = query_vector
     model = Mock()
+    caplog.set_level("INFO", logger="uvicorn.error")
 
     with (
         patch.dict(environ, {"DATABASE_URL": database_url, "ENABLE_QUERY_REWRITE": "false"}),
@@ -128,6 +143,10 @@ def test_ask_uses_ready_postgres_index() -> None:
     connect.assert_called_once_with(database_url, connect_timeout=5)
     search.assert_called_once_with(connect.return_value.__enter__.return_value, query_vector, k=3, max_distance=None)
     generate.assert_called_once_with(question, [chunk], model=model)
+    assert "ask timing search_ms=" in caplog.text
+    assert "generation_ms=" in caplog.text
+    assert "rewrite_ms=" not in caplog.text
+    assert question not in caplog.text
 
 
 @pytest.mark.parametrize(

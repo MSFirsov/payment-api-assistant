@@ -1,5 +1,7 @@
 from unittest.mock import Mock, call, patch
 
+import pytest
+
 from payment_api_assistant.chunking import Chunk
 from payment_api_assistant.graph import build_graph, build_graph_with_search
 from payment_api_assistant.schemas import AnswerWithSources, Source
@@ -89,6 +91,7 @@ def test_rewrite_changes_search_query_and_keeps_original_question_for_answer() -
     with (
         patch("payment_api_assistant.graph.rewrite_search_query", return_value="Срок возврата") as rewrite,
         patch("payment_api_assistant.graph.generate_answer_with_sources") as generate,
+        patch("payment_api_assistant.graph.perf_counter", side_effect=[0, 0.01, 0.01, 0.03, 0.03, 0.07, 0.07, 0.17]),
     ):
         generate.return_value = AnswerWithSources(answer="180 дней.", has_answer=True, sources=[])
         graph = build_graph_with_search(find_chunks=find_chunks, model=model, max_rewrite_attempts=2)
@@ -100,3 +103,6 @@ def test_rewrite_changes_search_query_and_keeps_original_question_for_answer() -
     assert state["question"] == question
     assert state["rewrite_attempts"] == 1
     assert state["answer"].has_answer is True
+    assert state["search_ms"] == pytest.approx(50)
+    assert state["rewrite_ms"] == pytest.approx(20)
+    assert state["generation_ms"] == pytest.approx(100)

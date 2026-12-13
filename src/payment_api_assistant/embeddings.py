@@ -20,6 +20,8 @@ def create_embeddings(settings: Settings) -> OpenAIEmbeddings:
         base_url=settings.base_url,
         api_key=settings.api_key,
         model=settings.embedding_model,
+        request_timeout=settings.llm_timeout_seconds,
+        max_retries=0,
         check_embedding_ctx_length=False,
         model_kwargs={"encoding_format": "float"},
     )
