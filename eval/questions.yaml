@@ -49,3 +49,22 @@
   expected_source: null
   keywords: []
   expect_refusal: true
+
+- question: "Как точно называется HTTP-заголовок с подписью вебхука?"
+  expected_source:
+    document: api.md
+    section_path: ["Вебхуки", "Подпись"]
+  keywords: ["X-Webhook-Signature"]
+  expect_refusal: false
+
+- question: "Из-за чьей ошибки при возврате платежа возвращается комиссия?"
+  expected_source:
+    document: refunds.md
+    section_path: ["Возвраты", "Комиссия при возврате"]
+  keywords: ["платёжного сервиса"]
+  expect_refusal: false
+
+- question: "Какой максимальный размер суммы одного возврата?"
+  expected_source: null
+  keywords: []
+  expect_refusal: true

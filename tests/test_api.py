@@ -109,9 +109,9 @@ def test_ask_uses_ready_postgres_index() -> None:
 
     with (
         patch.dict(environ, {"DATABASE_URL": database_url}),
-        patch("payment_api_assistant.api.load_settings"),
-        patch("payment_api_assistant.api.create_embeddings", return_value=embeddings),
-        patch("payment_api_assistant.api.create_chat_model", return_value=model),
+        patch("payment_api_assistant.graph.load_settings"),
+        patch("payment_api_assistant.graph.create_embeddings", return_value=embeddings),
+        patch("payment_api_assistant.graph.create_chat_model", return_value=model),
         patch("payment_api_assistant.retrieval.connect") as connect,
         patch("payment_api_assistant.retrieval.search_chunks", return_value=[chunk]) as search,
         patch("payment_api_assistant.graph.generate_answer_with_sources", return_value=answer) as generate,

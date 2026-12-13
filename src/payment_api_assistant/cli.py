@@ -32,7 +32,7 @@ def main() -> None:
             search_parser.error("--k должно быть положительным.")
 
     if args.command == "eval":
-        passed = run_evaluation(Path("eval/questions.yaml"), docs_dir=Path("docs"))
+        passed = run_evaluation(Path("eval/questions.yaml"))
         if not passed:
             raise SystemExit(1)
         return

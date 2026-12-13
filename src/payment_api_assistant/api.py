@@ -1,43 +1,13 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from functools import partial
-from os import getenv
 
 from fastapi import FastAPI, HTTPException
-from langgraph.graph.state import CompiledStateGraph
 from openai import APIConnectionError
 from psycopg import OperationalError
 from psycopg.errors import UndefinedTable
 
-from payment_api_assistant.config import load_settings
-from payment_api_assistant.embeddings import create_embeddings
-from payment_api_assistant.generation import create_chat_model
-from payment_api_assistant.graph import build_graph_with_search
-from payment_api_assistant.retrieval import retrieve_from_postgres
+from payment_api_assistant.graph import build_request_graph
 from payment_api_assistant.schemas import AnswerWithSources, AskRequest
-
-
-def build_request_graph() -> CompiledStateGraph:
-    """Готовит граф с поиском по уже загруженным фрагментам в PostgreSQL.
-
-    Returns:
-        Готовый к запуску граф с функцией поиска и чат-моделью.
-
-    Raises:
-        ValueError: Не задан адрес базы или не заполнены настройки модели.
-    """
-
-    settings = load_settings()
-    database_url = getenv("DATABASE_URL", "").strip()
-    if not database_url:
-        raise ValueError("Укажи DATABASE_URL в .env.")
-    find_chunks = partial(
-        retrieve_from_postgres,
-        database_url=database_url,
-        embeddings=create_embeddings(settings),
-    )
-    model = create_chat_model(settings)
-    return build_graph_with_search(find_chunks=find_chunks, model=model)
 
 
 @asynccontextmanager

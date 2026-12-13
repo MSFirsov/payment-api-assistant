@@ -5,11 +5,8 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, TypeAdapter
 
-from payment_api_assistant.chunking import chunk_markdown
-from payment_api_assistant.config import load_settings
-from payment_api_assistant.embeddings import build_vector_store, create_embeddings
-from payment_api_assistant.generation import create_chat_model, generate_answer_with_sources
-from payment_api_assistant.retrieval import retrieve
+from payment_api_assistant.chunking import Chunk
+from payment_api_assistant.graph import build_request_graph
 from payment_api_assistant.schemas import AnswerWithSources
 
 
@@ -46,14 +43,16 @@ class CaseChecks:
     """Результаты трёх проверок по одному вопросу.
 
     Attributes:
-        source_ok: Совпал ли источник или остался ли список пустым при отказе.
-        answer_ok: Найдены ли ключевые фразы. None означает пропуск проверки.
-        refusal_ok: Совпал ли признак отказа с ожиданием.
+        retrieval_ok: Есть ли нужный раздел среди найденных фрагментов.
+        answer_ok: Есть ли в ответе нужные фразы и источник.
+        refusal_ok: Вернуло ли приложение отказ без источников.
+
+    Значение None означает, что проверка не применяется к вопросу.
     """
 
-    source_ok: bool
+    retrieval_ok: bool | None
     answer_ok: bool | None
-    refusal_ok: bool
+    refusal_ok: bool | None
 
 
 def load_cases(path: Path) -> list[EvaluationCase]:
@@ -87,82 +86,87 @@ def normalize_text(text: str) -> str:
         Строка с единым регистром, пробелами и записью чисел.
     """
 
-    text = " ".join(text.casefold().split())
+    text = " ".join(text.casefold().replace("ё", "е").split())
     text = re.sub(r"(?<=\d) (?=\d{3}\b)", "", text)
     return re.sub(r"(?<=\d)\.(?=\d)", ",", text)
 
 
-def check_case(case: EvaluationCase, result: AnswerWithSources) -> CaseChecks:
-    """Сравнивает результат приложения с ожиданиями для вопроса.
+def check_case(case: EvaluationCase, result: AnswerWithSources, *, found: list[Chunk]) -> CaseChecks:
+    """Проверяет поиск и итоговый ответ по одному вопросу.
 
     Args:
         case: Проверочный вопрос с ожидаемым результатом.
         result: Ответ с источниками или отказ.
+        found: Фрагменты, которые поисковый узел передал дальше.
 
     Returns:
         Отдельные результаты проверки источника, текста и отказа.
     """
 
-    refusal_ok = (not result.has_answer) == case.expect_refusal
     if case.expect_refusal:
-        return CaseChecks(source_ok=not result.sources, answer_ok=None, refusal_ok=refusal_ok)
+        return CaseChecks(
+            retrieval_ok=None,
+            answer_ok=None,
+            refusal_ok=not result.has_answer and not result.sources,
+        )
 
     expected = case.expected_source
+    retrieval_ok = expected is not None and any(
+        chunk.document == expected.document and chunk.section_path == expected.section_path
+        for chunk in found
+    )
     source_ok = expected is not None and any(
         source.document == expected.document and source.section_path == expected.section_path
         for source in result.sources
     )
     text = normalize_text(result.answer)
-    answer_ok = result.has_answer and all(
+    answer_ok = result.has_answer and source_ok and all(
         re.search(rf"(?<!\d){re.escape(normalize_text(keyword))}(?!\d)", text) is not None
         for keyword in case.keywords
     )
-    return CaseChecks(source_ok=source_ok, answer_ok=answer_ok, refusal_ok=refusal_ok)
+    return CaseChecks(retrieval_ok=retrieval_ok, answer_ok=answer_ok, refusal_ok=None)
 
 
-def run_evaluation(questions_path: Path, *, docs_dir: Path) -> bool:
-    """Прогоняет набор вопросов через поиск и чат-модель и печатает отчёт.
+def run_evaluation(questions_path: Path) -> bool:
+    """Прогоняет набор вопросов через граф HTTP API и печатает отчёт.
 
     Args:
         questions_path: Путь к YAML-файлу с вопросами.
-        docs_dir: Каталог с Markdown-документами.
 
     Returns:
         True, если каждый вопрос прошёл все применимые проверки.
-
-    Raises:
-        ValueError: Нет фрагментов документации для проверки.
     """
 
     cases = load_cases(questions_path)
-    chunks = [
-        chunk
-        for path in sorted(docs_dir.glob("*.md"))
-        for chunk in chunk_markdown(path)
-    ]
-    if not chunks:
-        raise ValueError("В каталоге нет фрагментов документации.")
-
-    settings = load_settings()
-    store = build_vector_store(chunks, create_embeddings(settings))
-    model = create_chat_model(settings)
+    graph = build_request_graph()
     labels = {True: "да", False: "нет", None: "—"}
+    results: list[CaseChecks] = []
     passed = 0
 
     for case in cases:
-        found = retrieve(case.question, k=3, store=store)
-        result = generate_answer_with_sources(case.question, found, model=model)
-        checks = check_case(case, result)
+        state = graph.invoke({"question": case.question})
+        found, result = state["chunks"], state["answer"]
+        checks = check_case(case, result, found=found)
+        results.append(checks)
         print(case.question)
         print(
-            f"  источник верен: {labels[checks.source_ok]} | "
-            f"ответ верен: {labels[checks.answer_ok]} | "
-            f"отказ верен: {labels[checks.refusal_ok]}"
+            f"  поиск (топ-3): {labels[checks.retrieval_ok]} | "
+            f"ответ: {labels[checks.answer_ok]} | "
+            f"отказ: {labels[checks.refusal_ok]}"
         )
-        if checks.source_ok and checks.answer_ok is not False and checks.refusal_ok:
-            passed += 1
-        else:
+        if False in (checks.retrieval_ok, checks.answer_ok, checks.refusal_ok):
+            print(f"  Найдено: {', '.join(chunk.id for chunk in found) or '—'}")
             print(f"  Получено: {result.model_dump_json()}")
+        else:
+            passed += 1
 
+    for label, scores in (
+        ("Поиск (топ-3)", [check.retrieval_ok for check in results]),
+        ("Ответы", [check.answer_ok for check in results]),
+        ("Отказы", [check.refusal_ok for check in results]),
+    ):
+        applicable = [score for score in scores if score is not None]
+        summary = f"{sum(applicable)}/{len(applicable)}" if applicable else "—"
+        print(f"{label}: {summary}")
     print(f"Пройдено: {passed}/{len(cases)}")
     return passed == len(cases)
