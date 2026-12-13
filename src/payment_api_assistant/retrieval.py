@@ -1,6 +1,9 @@
+from langchain_core.embeddings import Embeddings
 from langchain_core.vectorstores import VectorStore
+from psycopg import connect
 
 from payment_api_assistant.chunking import Chunk
+from payment_api_assistant.database import search_chunks
 
 
 def retrieve(question: str, k: int = 4, *, store: VectorStore) -> list[Chunk]:
@@ -37,3 +40,26 @@ def retrieve(question: str, k: int = 4, *, store: VectorStore) -> list[Chunk]:
             )
         )
     return chunks
+
+
+def retrieve_from_postgres(
+    question: str,
+    *,
+    database_url: str,
+    embeddings: Embeddings,
+    k: int = 3,
+) -> list[Chunk]:
+    """Ищет фрагменты в PostgreSQL по эмбеддингу вопроса.
+
+    Args:
+        question: Вопрос пользователя.
+        database_url: Адрес готового индекса в PostgreSQL.
+        embeddings: Клиент модели, которой индексировали документы.
+        k: Максимальное число фрагментов.
+
+    Returns:
+        Фрагменты в порядке увеличения расстояния до вопроса.
+    """
+    query_vector = embeddings.embed_query(question)
+    with connect(database_url, connect_timeout=5) as connection:
+        return search_chunks(connection, query_vector, k=k)

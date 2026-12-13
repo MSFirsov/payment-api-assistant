@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from functools import partial
 from typing import Literal, TypedDict, NotRequired
 
@@ -29,21 +30,19 @@ class RequestState(TypedDict):
 def retrieve_node(
     state: RequestState,
     *,
-    store: VectorStore,
-    k: int,
+    find_chunks: Callable[[str], list[Chunk]],
 ) -> dict[str, list[Chunk]]:
     """Находит фрагменты по вопросу из состояния.
 
     Args:
         state: Текущее состояние запроса.
-        store: Готовый векторный индекс.
-        k: Максимальное число найденных фрагментов.
+        find_chunks: Функция поиска по тексту вопроса.
 
     Returns:
         Обновление поля chunks.
     """
 
-    return {"chunks": retrieve(state["question"], k=k, store=store)}
+    return {"chunks": find_chunks(state["question"])}
 
 
 def generate_node(
@@ -99,7 +98,7 @@ def build_graph(
     model: ChatOpenAI,
     k: int = 3,
 ) -> CompiledStateGraph:
-    """Собирает линейный граф поиска и генерации.
+    """Собирает граф поиска и генерации для индекса в памяти.
 
     Args:
         store: Готовый векторный индекс.
@@ -110,8 +109,25 @@ def build_graph(
         Скомпилированный граф.
     """
 
+    return build_graph_with_search(find_chunks=partial(retrieve, k=k, store=store), model=model)
+
+
+def build_graph_with_search(
+    *,
+    find_chunks: Callable[[str], list[Chunk]],
+    model: ChatOpenAI,
+) -> CompiledStateGraph:
+    """Собирает граф с переданной функцией поиска.
+
+    Args:
+        find_chunks: Функция, которая по вопросу возвращает найденные фрагменты.
+        model: Клиент чат-модели.
+
+    Returns:
+        Скомпилированный граф.
+    """
     builder = StateGraph(RequestState)
-    builder.add_node("retrieve", partial(retrieve_node, store=store, k=k))
+    builder.add_node("retrieve", partial(retrieve_node, find_chunks=find_chunks))
     builder.add_node("generate", partial(generate_node, model=model))
     builder.add_node("refuse", refuse_node)
 

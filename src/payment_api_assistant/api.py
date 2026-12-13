@@ -1,34 +1,43 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from pathlib import Path
+from functools import partial
+from os import getenv
 
 from fastapi import FastAPI, HTTPException
 from langgraph.graph.state import CompiledStateGraph
 from openai import APIConnectionError
+from psycopg import OperationalError
+from psycopg.errors import UndefinedTable
 
-from payment_api_assistant.chunking import chunk_markdown
 from payment_api_assistant.config import load_settings
-from payment_api_assistant.embeddings import build_vector_store, create_embeddings
+from payment_api_assistant.embeddings import create_embeddings
 from payment_api_assistant.generation import create_chat_model
-from payment_api_assistant.graph import build_graph
+from payment_api_assistant.graph import build_graph_with_search
+from payment_api_assistant.retrieval import retrieve_from_postgres
 from payment_api_assistant.schemas import AnswerWithSources, AskRequest
 
 
 def build_request_graph() -> CompiledStateGraph:
-    """Готовит индекс и граф для HTTP-запросов.
+    """Готовит граф с поиском по уже загруженным фрагментам в PostgreSQL.
 
     Returns:
-        Готовый к запуску граф с индексом и моделью.
+        Готовый к запуску граф с функцией поиска и чат-моделью.
+
+    Raises:
+        ValueError: Не задан адрес базы или не заполнены настройки модели.
     """
 
     settings = load_settings()
-    chunks = []
-    for path in sorted(Path("docs").glob("*.md")):
-        chunks.extend(chunk_markdown(path))
-
-    store = build_vector_store(chunks, create_embeddings(settings))
+    database_url = getenv("DATABASE_URL", "").strip()
+    if not database_url:
+        raise ValueError("Укажи DATABASE_URL в .env.")
+    find_chunks = partial(
+        retrieve_from_postgres,
+        database_url=database_url,
+        embeddings=create_embeddings(settings),
+    )
     model = create_chat_model(settings)
-    return build_graph(store=store, model=model)
+    return build_graph_with_search(find_chunks=find_chunks, model=model)
 
 
 @asynccontextmanager
@@ -86,5 +95,9 @@ def ask(request: AskRequest) -> AnswerWithSources:
         state = graph.invoke({"question": request.question})
     except APIConnectionError as exc:
         raise HTTPException(status_code=503, detail="LM Studio недоступен.") from exc
+    except UndefinedTable as exc:
+        raise HTTPException(status_code=503, detail="Индекс не создан. Запусти команду index.") from exc
+    except OperationalError as exc:
+        raise HTTPException(status_code=503, detail="PostgreSQL недоступен.") from exc
 
     return state["answer"]
